@@ -64,16 +64,16 @@ a{color:inherit}
 
 <section id="loginView" hidden>
   <h2><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3"/></svg>Admin login</h2>
-  <input id="pw" type="password" placeholder="Password">
+  <input id="pw" type="password" inputmode="numeric" placeholder="Admin PIN (numbers)">
   <button id="login">Log in</button>
 </section>
 
 <div id="passwordView" hidden>
   <section>
     <h2><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 10a5 5 0 1 0-4 4l1-1h3v-3l1-1M8 9h0"/></svg>Change password</h2>
-    <input id="oldPw" type="password" placeholder="Current password">
-    <input id="newPw" type="password" placeholder="New password (5 characters or more)">
-    <input id="againPw" type="password" placeholder="Repeat new password">
+    <input id="oldPw" type="password" inputmode="numeric" placeholder="Current password">
+    <input id="newPw" type="password" inputmode="numeric" placeholder="New password (6 digits or more)">
+    <input id="againPw" type="password" inputmode="numeric" placeholder="Repeat new password">
     <button id="change">Update password</button>
   </section>
 </div>
@@ -106,21 +106,35 @@ a{color:inherit}
   <section><button id="openPw">Change password</button></section>
 </div>
 </main>
-<script>
-// Local test version: all data stays in this browser
-const KEY = "attendanceTest";
+<script type="module">
+const SDK = "https://www.gstatic.com/firebasejs/13.5.1/firebase-";
+const { initializeApp } = await import(SDK + "app.js");
+const A = await import(SDK + "auth.js");
+const F = await import(SDK + "firestore.js");
+// Type the admin email you added in Firebase Authentication
+const ADMIN_EMAIL = "edenperfume@gmail.com";
+const app = initializeApp({
+  apiKey: "AIzaSyARVag6ECRfPqI6du_qpfQC_5vakjT0eYE",
+  authDomain: "eden-attendance.firebaseapp.com",
+  projectId: "eden-attendance",
+  storageBucket: "eden-attendance.firebasestorage.app",
+  messagingSenderId: "494179470081",
+  appId: "1:494179470081:web:e3567dbab5f9e98580e900"
+});
+const auth = A.getAuth(app), fs = F.getFirestore(app);
 const $ = id => document.getElementById(id);
-let db = {};
-try { db = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
-db.staff ||= [];
-if (db.staff.some(p => p.face)) { db.staff.forEach(p => delete p.face); try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} }
- db.records ||= []; db.password ||= "12345";
-db.next ||= db.staff.reduce((m, p) => Math.max(m, +p.id + 1), 1001);
+const db = { staff: [], records: [] }; // filled after admin login
 
 const say = text => $("msg").textContent = text;
-function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(db)); return true; }
-  catch (e) { say("This browser could not save the data."); return false; }
+// Runs a database write and reports failure
+async function save(work) {
+  try { await work(); return true; }
+  catch (e) { say("Not saved. Check your internet and admin access."); return false; }
+}
+async function load() {
+  const [staff, records] = await Promise.all(["staff", "records"].map(c => F.getDocs(F.collection(fs, c))));
+  db.staff = staff.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.id - b.id);
+  db.records = records.docs.map(d => ({ ...d.data(), ts: d.data().at.toMillis() })).sort((a, b) => b.ts - a.ts);
 }
 const day = t => new Date(t).toLocaleDateString("en-CA");
 const stamp = r => r.ts || Date.parse(r.when) || 0;
@@ -138,10 +152,20 @@ $("nav").onclick = () => {
   if (!$("passwordView").hidden) return view("admin");
   const toLogin = !$("staffView").hidden;
   $("pw").value = "";
+  if (!toLogin) { A.signOut(auth); db.staff = []; db.records = []; }
   view(toLogin ? "login" : "staff");
 };
-$("login").onclick = () => {
-  if ($("pw").value !== db.password) return say("Wrong password.");
+$("login").onclick = async () => {
+  say("Logging in…");
+  try {
+    const { user } = await A.signInWithEmailAndPassword(auth, ADMIN_EMAIL, $("pw").value);
+    if (!(await F.getDoc(F.doc(fs, "admins", user.uid))).exists()) {
+      await A.signOut(auth);
+      return say("This account is not an admin.");
+    }
+    await load();
+  } catch (e) { return say("Login failed. Check the PIN and internet."); }
+  $("pw").value = "";
   view("admin"); fillForm(); $("report").hidden = true; render();
 };
 $("pw").onkeydown = e => { if (e.key === "Enter") $("login").click(); };
@@ -293,48 +317,61 @@ function edit(p) {
   $("name").scrollIntoView({ block: "center" });
 }
 $("cancel").onclick = () => { fillForm(); say("Editing cancelled."); };
-function remove(p, button) {
+async function remove(p, button) {
   if (button.textContent === "Remove") return button.textContent = "Tap again to remove";
-  db.staff = db.staff.filter(s => s.id !== p.id);
+  if (!await save(() => F.deleteDoc(F.doc(fs, "staff", p.id)))) return;
+  db.staff = db.staff.filter(x => x.id !== p.id);
   if (editing === p.id) fillForm();
-  if (save()) say(`Removed ${p.name}. Past records are kept.`);
+  say(`Removed ${p.name}. Past records are kept.`);
   render();
 }
 ["from", "to", "who"].forEach(id => $(id).onchange = () => $("report").hidden = true);
-$("gen").onclick = () => {
+$("gen").onclick = async () => {
+  if (!await save(load)) return;
   render();
   $("report").hidden = false;
   say(report().length ? `${report().length} rows.` : "Nothing for this selection.");
 };
 
-$("add").onclick = () => {
+$("add").onclick = async () => {
   const name = $("name").value.trim();
   if (!name) return say("Enter the employee name.");
   const site = readSite();
   if ($("site").value.trim() && !site) return say("Tap Find location first.");
   if (site) site.name = siteName;
+  $("add").disabled = true;
   if (editing) {
-    Object.assign(db.staff.find(p => p.id === editing), { name, site });
-    fillForm();
-    if (save()) say(`Saved changes for ${name}.`);
-    return render();
+    const id = editing;
+    if (await save(() => F.updateDoc(F.doc(fs, "staff", id), { name, site }))) {
+      Object.assign(db.staff.find(p => p.id === id), { name, site });
+      fillForm(); render(); say(`Saved changes for ${name}.`);
+    }
+  } else {
+    const person = { name, site, created: day(Date.now()) };
+    let id;
+    if (await save(() => F.runTransaction(fs, async t => {
+      const counter = F.doc(fs, "meta", "counter");
+      const n = (await t.get(counter)).data()?.next || 1001;
+      id = String(n);
+      t.set(F.doc(fs, "staff", id), person);
+      t.set(counter, { next: n + 1 });
+    }))) {
+      db.staff.push({ id, ...person });
+      fillForm(); render(); say(`Created employee number ${id}`);
+    }
   }
-  const id = String(db.next++);
-  db.staff.push({ id, name, site, created: day(Date.now()) });
-  siteName = "";
-  $("site").value = "";
-  $("found").replaceChildren();
-  $("name").value = "";
-  if (save()) say(`Created employee number ${id}`);
-  render();
+  $("add").disabled = false;
 };
-$("change").onclick = () => {
-  if ($("oldPw").value !== db.password) return say("Current password is wrong.");
-  if ($("newPw").value.length < 5) return say("Use 5 characters or more.");
-  if ($("newPw").value !== $("againPw").value) return say("New passwords do not match.");
-  db.password = $("newPw").value;
-  $("oldPw").value = $("newPw").value = $("againPw").value = "";
-  if (save()) { view("admin"); say("Password updated."); window.scrollTo(0, 0); }
+$("change").onclick = async () => {
+  const next = $("newPw").value;
+  if (!/^\d{6,}$/.test(next)) return say("Use 6 digits or more, numbers only.");
+  if (next !== $("againPw").value) return say("New passwords do not match.");
+  try {
+    const user = auth.currentUser;
+    await A.reauthenticateWithCredential(user, A.EmailAuthProvider.credential(user.email, $("oldPw").value));
+    await A.updatePassword(user, next);
+  } catch (e) { return say("Not updated. Check your current password."); }
+  clearPw(); view("admin"); say("Password updated."); window.scrollTo(0, 0);
 };
 $("csv").onclick = () => {
   const q = v => `"${String(v).replace(/"/g, '""')}"`;
@@ -346,49 +383,45 @@ $("csv").onclick = () => {
   link.click();
 };
 
-document.querySelectorAll("[data-type]").forEach(button => button.onclick = async () => {
+const locate = () => new Promise((ok, fail) => navigator.geolocation.getCurrentPosition(ok, fail, { enableHighAccuracy: true, timeout: 30000 }));
+// With no type given, check out if the last entry today was a check-in
+async function mark(type) {
+  const id = $("emp").value.trim();
   if (busy) return;
-  const person = db.staff.find(p => p.id === $("emp").value.trim());
-  if (!person) return say("Employee number not found. Ask your admin.");
-  const type = button.dataset.type;
-  if (!person.site) return say("No work location assigned. Ask your admin.");
+  if (!/^\d+$/.test(id)) return say("Enter your employee number.");
   busy = true;
-  button.disabled = true;
-  const position = new Promise((ok, fail) => navigator.geolocation.getCurrentPosition(ok, fail, { enableHighAccuracy: true, timeout: 30000 }));
-  position.catch(() => {});
-  say("Getting your location…");
-  position.then(({ coords }) => {
-    const away = Math.round(metres(person.site, { lat: coords.latitude, lng: coords.longitude }));
-    if (coords.accuracy > RADIUS || away > RADIUS) {
-      say(coords.accuracy > RADIUS
-        ? `Location is only accurate to ${Math.round(coords.accuracy)} m. Turn on precise location and try again.`
-        : `You are ${away} m from your work location. Move within ${RADIUS} m and try again.`);
-      busy = button.disabled = false;
-      return;
+  try {
+    say("Getting your location…");
+    await auth.authStateReady();
+    if (!auth.currentUser) await A.signInAnonymously(auth);
+    const found = await F.getDoc(F.doc(fs, "staff", id));
+    if (!found.exists()) return say("Employee number not found. Ask your admin.");
+    const person = found.data();
+    if (!person.site) return say("No work location assigned. Ask your admin.");
+    if (!type) {
+      const last = (await F.getDoc(F.doc(fs, "state", id))).data();
+      type = last?.type === "IN" && day(last.at.toMillis()) === day(Date.now()) ? "OUT" : "IN";
     }
-    const ts = Date.now(), when = new Date(ts).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short", hour12: true });
-    db.records.unshift({ ts, place: person.site.name, away, when, id: person.id, name: person.name, type,
+    const { coords } = await locate();
+    const away = Math.round(metres(person.site, { lat: coords.latitude, lng: coords.longitude }));
+    if (coords.accuracy > RADIUS) return say(`Location is only accurate to ${Math.round(coords.accuracy)} m. Turn on precise location and try again.`);
+    if (away > RADIUS) return say(`You are ${away} m from your work location. Move within ${RADIUS} m and try again.`);
+    const record = F.doc(F.collection(fs, "records")), at = F.serverTimestamp(), batch = F.writeBatch(fs);
+    batch.set(record, { id, name: person.name, place: person.site.name, type, away, at,
       lat: coords.latitude, lng: coords.longitude, acc: Math.round(coords.accuracy) });
-    if (save()) say(`${person.name}: checked ${type.toLowerCase()} at ${when}`);
+    batch.set(F.doc(fs, "state", id), { type, at, record: record.id });
+    await batch.commit();
+    say(`${person.name}: checked ${type.toLowerCase()} at ${clock(Date.now())}`);
     $("emp").value = "";
-    busy = button.disabled = false;
-  }, err => {
-    say(err.code === 1 ? "Location is blocked. Allow it in your browser and try again." : "Couldn't find your location. Try again.");
-    busy = button.disabled = false;
-  });
-});
-
-// Start by itself once a valid number is typed: check out if last checked in today, otherwise check in
+  } catch (e) {
+    say(e.code === 1 ? "Location is blocked. Allow it in your browser and try again." : "Not saved. Check location and internet, then try again.");
+  } finally { busy = false; }
+}
+document.querySelectorAll("[data-type]").forEach(b => b.onclick = () => mark(b.dataset.type));
 let timer;
 $("emp").oninput = () => {
   clearTimeout(timer);
-  const id = $("emp").value.trim();
-  if (!db.staff.some(p => p.id === id)) return;
-  timer = setTimeout(() => {
-    if (busy || $("staffView").hidden || $("emp").value.trim() !== id) return;
-    const last = db.records.find(r => r.id === id && day(stamp(r)) === day(Date.now()));
-    document.querySelector(`[data-type="${last?.type === "IN" ? "OUT" : "IN"}"]`).click();
-  }, 1000);
+  if (/^\d{4,}$/.test($("emp").value.trim())) timer = setTimeout(() => { if (!$("staffView").hidden) mark(); }, 1200);
 };
 
 function tick() {
