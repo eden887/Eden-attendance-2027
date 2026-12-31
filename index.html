@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EDEN Attendance</title>
+<style>
+:root{--ink:#0d2a1c;--glass:rgba(255,255,255,.5);--edge:rgba(255,255,255,.75);--field:rgba(255,255,255,.6);--blue:#0a7a45;--a:#a7ecc4;--b:#d4f2a8;--c:#a8e6dc;--base:#eef8f1;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--ink:#effaf3;--glass:rgba(20,48,35,.5);--edge:rgba(255,255,255,.16);--field:rgba(255,255,255,.08);--blue:#12834c;--a:#0f5a34;--b:#3d5212;--c:#0c4b47;--base:#07140d;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;background:var(--base)}
+body::before{content:"";position:fixed;inset:0;z-index:-1;background:radial-gradient(circle at 10% 10%,var(--a),transparent 55%),radial-gradient(circle at 95% 35%,var(--b),transparent 55%),radial-gradient(circle at 30% 95%,var(--c),transparent 55%)}
+main{max-width:720px;margin:0 auto;padding:20px 16px}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px}
+h1{font-size:2rem;letter-spacing:-.02em;margin:0}h2{font-size:1.1rem;margin:0 0 4px}
+section,#msg:not(:empty){background:var(--glass);border:1px solid var(--edge);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:0 8px 32px rgba(10,70,40,.14),inset 0 1px 0 var(--edge)}
+section{border-radius:28px;padding:20px;margin-top:16px}
+#msg{position:sticky;top:8px;z-index:2;margin-top:12px;font-weight:600;border-radius:18px}
+#msg:not(:empty){padding:12px 16px}
+input,select,button{font:inherit;width:100%;margin-top:10px;padding:14px 16px;border-radius:16px;border:1px solid var(--edge);background:var(--field);color:inherit}
+select option{color:#0d2a1c;background:#fff}
+button{background:var(--blue);color:#fff;font-weight:600;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.35);transition:transform .1s}
+button:active{transform:scale(.97)}
+button:disabled{opacity:.5}
+button[data-type=OUT],header button{background:var(--field);color:inherit}
+header button,td button{width:auto;margin:0;padding:8px 16px;border-radius:999px}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;margin-top:10px;font-size:.9rem}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--edge);white-space:nowrap}
+a{color:inherit}
+[hidden]{display:none}
+.ic{width:1.25em;height:1.25em;vertical-align:-.25em;margin-right:8px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#clock{text-align:center}
+#time{font-size:clamp(2.8rem,15vw,5rem);font-weight:200;line-height:1.1;font-variant-numeric:tabular-nums}
+#date,#greet{font-weight:600}
+#emp{text-align:center;font-size:1.4rem}
+#stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:8px}
+.tile{background:var(--field);border:1px solid var(--edge);border-radius:18px;padding:14px}
+.tile b{display:block;font-size:2rem;line-height:1.2}
+#chart{display:flex;align-items:flex-end;gap:8px;margin-top:10px}
+.col{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;font-size:.8rem}
+.col i{width:100%;max-width:34px;min-height:3px;border-radius:8px;background:var(--blue)}
+</style>
+</head>
+<body>
+<main>
+<header><h1>EDEN <small style="display:block;font-size:1rem;font-weight:500;letter-spacing:0">Attendance</small></h1><button id="nav">Admin</button></header>
+<div id="msg" role="status"></div>
+
+<div id="staffView">
+<section id="clock">
+  <div id="greet"></div>
+  <div id="time" role="timer"></div>
+  <div id="date"></div>
+</section>
+<section>
+  <h2><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 10v1M15 10v1M9 15c2 1.5 4 1.5 6 0"/></svg>Mark attendance</h2>
+  <input id="emp" inputmode="numeric" placeholder="Employee number">
+  <button data-type="IN"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5M10 8l4 4-4 4M14 12H4"/></svg>Check in</button>
+  <button data-type="OUT"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></svg>Check out</button>
+</section>
+</div>
+
+<section id="loginView" hidden>
+  <h2><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3"/></svg>Admin login</h2>
+  <input id="pw" type="password" placeholder="Password">
+  <button id="login">Log in</button>
+</section>
+
+<div id="passwordView" hidden>
+  <section>
+    <h2><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 10a5 5 0 1 0-4 4l1-1h3v-3l1-1M8 9h0"/></svg>Change password</h2>
+    <input id="oldPw" type="password" placeholder="Current password">
+    <input id="newPw" type="password" placeholder="New password (5 characters or more)">
+    <input id="againPw" type="password" placeholder="Repeat new password">
+    <button id="change">Update password</button>
+  </section>
+</div>
+
+<div id="adminView" hidden>
+  <section><h2><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>Today</h2><div id="stats"></div>
+    <p id="absent"></p></section>
+  <section><h2>Last 7 days</h2><div id="chart"></div></section>
+  <section>
+    <h2><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>Reports</h2>
+    <label>From <input id="from" type="date"></label>
+    <label>To <input id="to" type="date"></label>
+    <select id="who" aria-label="Employee"></select>
+    <button id="gen">Generate report</button>
+    <div id="report" hidden>
+    <button id="csv">Download CSV</button>
+    <div class="wrap"><table id="records"></table></div>
+    </div>
+  </section>
+  <section>
+    <h2><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-8 9c0-4 4-6 8-6s8 2 8 6"/></svg>Employees</h2>
+    <input id="name" placeholder="New employee name">
+    <input id="site" placeholder="Paste a place name or address">
+    <button id="find">Find location</button>
+    <p id="found"></p>
+    <button id="add">Create employee</button>
+    <button id="cancel" hidden>Cancel editing</button>
+    <div class="wrap"><table id="staff"></table></div>
+  </section>
+  <section><button id="openPw">Change password</button></section>
+</div>
+</main>
+<script>
+// Local test version: all data stays in this browser
+const KEY = "attendanceTest";
+const $ = id => document.getElementById(id);
+let db = {};
+try { db = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) {}
+db.staff ||= [];
+if (db.staff.some(p => p.face)) { db.staff.forEach(p => delete p.face); try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} }
+ db.records ||= []; db.password ||= "12345";
+db.next ||= db.staff.reduce((m, p) => Math.max(m, +p.id + 1), 1001);
+
+const say = text => $("msg").textContent = text;
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(db)); return true; }
+  catch (e) { say("This browser could not save the data."); return false; }
+}
+const day = t => new Date(t).toLocaleDateString("en-CA");
+const stamp = r => r.ts || Date.parse(r.when) || 0;
+
+let busy = false;
+
+function view(name) {
+  for (const v of ["staff", "login", "admin", "password"]) $(v + "View").hidden = v !== name;
+  $("nav").textContent = name === "staff" ? "Admin" : name === "admin" ? "Log out" : "Back";
+  say("");
+}
+const clearPw = () => $("oldPw").value = $("newPw").value = $("againPw").value = "";
+$("openPw").onclick = () => { clearPw(); view("password"); window.scrollTo(0, 0); };
+$("nav").onclick = () => {
+  if (!$("passwordView").hidden) return view("admin");
+  const toLogin = !$("staffView").hidden;
+  $("pw").value = "";
+  view(toLogin ? "login" : "staff");
+};
+$("login").onclick = () => {
+  if ($("pw").value !== db.password) return say("Wrong password.");
+  view("admin"); fillForm(); $("report").hidden = true; render();
+};
+$("pw").onkeydown = e => { if (e.key === "Enter") $("login").click(); };
+
+function table(id, head, rows) {
+  const t = $(id);
+  t.replaceChildren();
+  for (const [i, row] of [head, ...rows].entries()) {
+    const tr = t.insertRow();
+    for (const cell of row) {
+      const c = tr.appendChild(document.createElement(i ? "td" : "th"));
+      c.append(cell);
+    }
+  }
+}
+function el(tag, text, props) {
+  return Object.assign(document.createElement(tag), { textContent: text }, props);
+}
+const clock = t => t ? new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true }) : "-";
+// One row per employee per day; a day without both a check-in and a check-out is Absent
+function report() {
+  const today = day(Date.now()), who = $("who").value;
+  const from = $("from").value || db.records.map(r => day(stamp(r))).sort()[0] || today;
+  const to = $("to").value && $("to").value < today ? $("to").value : today;
+  const people = new Map(db.records.map(r => [r.id, { id: r.id, name: r.name, removed: true }]));
+  db.staff.forEach(p => people.set(p.id, p));
+  const rows = [];
+  for (const d = new Date(to + "T12:00"); day(d) >= from && rows.length < 5000; d.setDate(d.getDate() - 1)) {
+    const date = day(d);
+    for (const p of people.values()) {
+      if (who && p.id !== who) continue;
+      const mine = db.records.filter(r => r.id === p.id);
+      const list = mine.filter(r => day(stamp(r)) === date).sort((a, b) => stamp(a) - stamp(b));
+      const start = p.created || mine.map(r => day(stamp(r))).sort()[0] || today;
+      if (!list.length && (p.removed || date < start)) continue;
+      let open, first, last, ms = 0;
+      for (const r of list) {
+        if (r.type === "IN") { open ||= stamp(r); first ||= stamp(r); }
+        else if (open) { last = stamp(r); ms += last - open; open = null; }
+      }
+      const status = last ? "Present" : open && date === today ? "Working" : "Absent";
+      const at = list.find(r => r.type === "IN") || list[0];
+      const site = at?.place ? at : { place: p.site?.name, away: at?.away };
+      const mins = Math.round(ms / 60000);
+      const lat = at?.lat ?? p.site?.lat, lng = at?.lng ?? p.site?.lng;
+      rows.push({ date, id: p.id, name: p.name, in: clock(first), out: clock(last),
+        time: last ? `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, "0")}m` : "-", status,
+        place: site.place ? site.place.split(",")[0] : "Name not set",
+        details: [site.place, site.away === undefined ? "" : `${site.away} m from site`].filter(Boolean).join(", ") || "-",
+        url: lat === undefined ? "" : `https://maps.google.com/?q=${lat},${lng}` });
+    }
+  }
+  return rows;
+}
+function render() {
+  const today = db.records.filter(r => day(stamp(r)) === day(Date.now()));
+  const present = new Set(today.filter(r => r.type === "IN").map(r => r.id));
+  const absent = db.staff.filter(p => !present.has(p.id));
+  const tile = (n, label) => {
+    const d = el("div", "", { className: "tile" });
+    d.append(el("b", n), el("span", label));
+    return d;
+  };
+  const here = db.staff.length - absent.length;
+  $("stats").replaceChildren(tile(db.staff.length, "Employees"), tile(here, "Present today"),
+    tile(absent.length, "Absent today"), tile(db.staff.length ? Math.round(here / db.staff.length * 100) + "%" : "0%", "Attendance"));
+  $("absent").textContent = absent.length ? `Not checked in: ${absent.map(p => p.name).join(", ")}` : "";
+
+  // Employees checked in on each of the last 7 days
+  $("chart").replaceChildren(...[6, 5, 4, 3, 2, 1, 0].map(back => {
+    const date = new Date();
+    date.setDate(date.getDate() - back);
+    const count = new Set(db.records.filter(r => r.type === "IN" && day(stamp(r)) === day(date)).map(r => r.id)).size;
+    const max = Math.max(db.staff.length, count, 1);
+    const col = el("div", "", { className: "col" });
+    col.append(el("b", count), el("i", "", { style: `height:${count / max * 90}px` }),
+      el("span", date.toLocaleDateString("en-GB", { weekday: "short" })));
+    return col;
+  }));
+
+  const chosen = $("who").value;
+  const ids = new Map([...db.records, ...db.staff].map(p => [p.id, p.name]));
+  $("who").replaceChildren(new Option("All employees", ""), ...[...ids].map(([id, n]) => new Option(`${id} ${n}`, id)));
+  $("who").value = chosen;
+
+  table("records", ["Date", "Number", "Name", "Check in", "Check out", "Working time", "Status", "Location", "Details", "Map"],
+    report().map(r => [r.date, r.id, r.name, r.in, r.out, r.time, r.status, r.place, r.details,
+      r.url ? el("a", "Open", { href: r.url, target: "_blank", rel: "noopener" }) : "-"]));
+  table("staff", ["Number", "Name", "Work location", "", ""], db.staff.map(p => [p.id, p.name, p.site ? p.site.name || `${p.site.lat}, ${p.site.lng}` : "Not set",
+    el("button", "Edit", { onclick: () => edit(p) }), el("button", "Remove", { onclick: e => remove(p, e.target) })]));
+}
+const RADIUS = 100; // metres
+// Reads "25.2048, 55.2708"; returns null if it is not a valid pair
+function readSite() {
+  const m = $("site").value.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  return m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180 ? { lat: +m[1], lng: +m[2] } : null;
+}
+function metres(a, b) {
+  const rad = d => d * Math.PI / 180;
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2
+    + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(h));
+}
+// Looks up the address with OpenStreetMap. Long number codes are dropped, then the search gets broader.
+$("find").onclick = async () => {
+  const typed = $("site").value.trim();
+  const parts = $("site").value.replace(/\b\d{5}\s*\d{5}\b/g, "").split(",").map(t => t.trim()).filter(Boolean);
+  if (!parts.length) return say("Paste a place name or address first.");
+  const tries = [...new Set([parts.join(", "), [parts[0], parts.at(-1)].join(", "), parts[0]])];
+  $("find").disabled = true;
+  $("found").replaceChildren();
+  say("Searching…");
+  try {
+    for (const [i, q] of tries.entries()) {
+      if (i) await new Promise(r => setTimeout(r, 1100)); // the free service allows one search a second
+      const res = await fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + encodeURIComponent(q));
+      if (!res.ok) throw new Error();
+      const [hit] = await res.json();
+      if (!hit) continue;
+      const lat = (+hit.lat).toFixed(6), lng = (+hit.lon).toFixed(6);
+      $("site").value = `${lat}, ${lng}`;
+      siteName = typed;
+      $("found").replaceChildren(`Found: ${hit.display_name}. `,
+        el("a", "Check on map", { href: `https://maps.google.com/?q=${lat},${lng}`, target: "_blank", rel: "noopener" }));
+      return say("Check the map, then create the employee or save the changes.");
+    }
+    say("Not found. Try a shorter name, or paste coordinates.");
+  } catch (e) {
+    say("Search is unavailable. Check your internet, or paste coordinates.");
+  } finally {
+    $("find").disabled = false;
+  }
+};
+let siteName = "";
+$("site").oninput = () => siteName = "";
+let editing = null; // number of the employee being edited
+function fillForm(p) {
+  editing = p?.id || null;
+  $("name").value = p?.name || "";
+  $("site").value = p?.site ? `${p.site.lat}, ${p.site.lng}` : "";
+  siteName = p?.site?.name || "";
+  $("found").replaceChildren();
+  $("add").textContent = p ? "Save changes" : "Create employee";
+  $("cancel").hidden = !p;
+}
+function edit(p) {
+  fillForm(p);
+  say(`Editing ${p.name} (${p.id}).`);
+  $("name").scrollIntoView({ block: "center" });
+}
+$("cancel").onclick = () => { fillForm(); say("Editing cancelled."); };
+function remove(p, button) {
+  if (button.textContent === "Remove") return button.textContent = "Tap again to remove";
+  db.staff = db.staff.filter(s => s.id !== p.id);
+  if (editing === p.id) fillForm();
+  if (save()) say(`Removed ${p.name}. Past records are kept.`);
+  render();
+}
+["from", "to", "who"].forEach(id => $(id).onchange = () => $("report").hidden = true);
+$("gen").onclick = () => {
+  render();
+  $("report").hidden = false;
+  say(report().length ? `${report().length} rows.` : "Nothing for this selection.");
+};
+
+$("add").onclick = () => {
+  const name = $("name").value.trim();
+  if (!name) return say("Enter the employee name.");
+  const site = readSite();
+  if ($("site").value.trim() && !site) return say("Tap Find location first.");
+  if (site) site.name = siteName;
+  if (editing) {
+    Object.assign(db.staff.find(p => p.id === editing), { name, site });
+    fillForm();
+    if (save()) say(`Saved changes for ${name}.`);
+    return render();
+  }
+  const id = String(db.next++);
+  db.staff.push({ id, name, site, created: day(Date.now()) });
+  siteName = "";
+  $("site").value = "";
+  $("found").replaceChildren();
+  $("name").value = "";
+  if (save()) say(`Created employee number ${id}`);
+  render();
+};
+$("change").onclick = () => {
+  if ($("oldPw").value !== db.password) return say("Current password is wrong.");
+  if ($("newPw").value.length < 5) return say("Use 5 characters or more.");
+  if ($("newPw").value !== $("againPw").value) return say("New passwords do not match.");
+  db.password = $("newPw").value;
+  $("oldPw").value = $("newPw").value = $("againPw").value = "";
+  if (save()) { view("admin"); say("Password updated."); window.scrollTo(0, 0); }
+};
+$("csv").onclick = () => {
+  const q = v => `"${String(v).replace(/"/g, '""')}"`;
+  const safe = v => /^[=+\-@]/.test(v) ? "'" + v : v;
+  const lines = [["Date", "Number", "Name", "Check in", "Check out", "Working time", "Status", "Location", "Details"],
+    ...report().map(r => [r.date, r.id, safe(r.name), r.in, r.out, r.time, r.status, safe(r.place), safe(r.details)])];
+  const link = el("a", "", { download: "eden-attendance.csv",
+    href: URL.createObjectURL(new Blob(["\ufeff" + lines.map(l => l.map(q).join(",")).join("\n")], { type: "text/csv" })) });
+  link.click();
+};
+
+document.querySelectorAll("[data-type]").forEach(button => button.onclick = async () => {
+  if (busy) return;
+  const person = db.staff.find(p => p.id === $("emp").value.trim());
+  if (!person) return say("Employee number not found. Ask your admin.");
+  const type = button.dataset.type;
+  if (!person.site) return say("No work location assigned. Ask your admin.");
+  busy = true;
+  button.disabled = true;
+  const position = new Promise((ok, fail) => navigator.geolocation.getCurrentPosition(ok, fail, { enableHighAccuracy: true, timeout: 30000 }));
+  position.catch(() => {});
+  say("Getting your location…");
+  position.then(({ coords }) => {
+    const away = Math.round(metres(person.site, { lat: coords.latitude, lng: coords.longitude }));
+    if (coords.accuracy > RADIUS || away > RADIUS) {
+      say(coords.accuracy > RADIUS
+        ? `Location is only accurate to ${Math.round(coords.accuracy)} m. Turn on precise location and try again.`
+        : `You are ${away} m from your work location. Move within ${RADIUS} m and try again.`);
+      busy = button.disabled = false;
+      return;
+    }
+    const ts = Date.now(), when = new Date(ts).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short", hour12: true });
+    db.records.unshift({ ts, place: person.site.name, away, when, id: person.id, name: person.name, type,
+      lat: coords.latitude, lng: coords.longitude, acc: Math.round(coords.accuracy) });
+    if (save()) say(`${person.name}: checked ${type.toLowerCase()} at ${when}`);
+    $("emp").value = "";
+    busy = button.disabled = false;
+  }, err => {
+    say(err.code === 1 ? "Location is blocked. Allow it in your browser and try again." : "Couldn't find your location. Try again.");
+    busy = button.disabled = false;
+  });
+});
+
+// Start by itself once a valid number is typed: check out if last checked in today, otherwise check in
+let timer;
+$("emp").oninput = () => {
+  clearTimeout(timer);
+  const id = $("emp").value.trim();
+  if (!db.staff.some(p => p.id === id)) return;
+  timer = setTimeout(() => {
+    if (busy || $("staffView").hidden || $("emp").value.trim() !== id) return;
+    const last = db.records.find(r => r.id === id && day(stamp(r)) === day(Date.now()));
+    document.querySelector(`[data-type="${last?.type === "IN" ? "OUT" : "IN"}"]`).click();
+  }, 1000);
+};
+
+function tick() {
+  const now = new Date(), h = now.getHours();
+  $("time").textContent = now.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
+  $("date").textContent = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  $("greet").textContent = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+}
+tick();
+setInterval(tick, 1000);
+</script>
+</body>
+</html>
