@@ -57,6 +57,7 @@ a{color:inherit}
 <section>
   <h2><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 10v1M15 10v1M9 15c2 1.5 4 1.5 6 0"/></svg>Mark attendance</h2>
   <input id="emp" inputmode="numeric" placeholder="Employee number">
+  <h2 id="hello" style="text-align:center;margin-top:10px" aria-live="polite"></h2>
   <button data-type="IN"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5M10 8l4 4-4 4M14 12H4"/></svg>Check in</button>
   <button data-type="OUT"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></svg>Check out</button>
 </section>
@@ -214,18 +215,26 @@ function report() {
       const list = mine.filter(r => day(stamp(r)) === date).sort((a, b) => stamp(a) - stamp(b));
       const start = p.created || mine.map(r => day(stamp(r))).sort()[0] || today;
       if (!list.length && (p.removed || date < start)) continue;
-      let open, first, last, ms = 0;
+      // Pair each check-in with the next check-out
+      const sessions = [];
+      let open = null;
       for (const r of list) {
-        if (r.type === "IN") { open ||= stamp(r); first ||= stamp(r); }
-        else if (open) { last = stamp(r); ms += last - open; open = null; }
+        if (r.type === "IN") { if (!open) sessions.push({ in: open = r }); }
+        else if (open) { sessions.at(-1).out = r; open = null; }
+        else sessions.push({ out: r });
       }
-      const status = last ? "Present" : open && date === today ? "Working" : "Absent";
-      const inAt = list.find(r => r.type === "IN"), outAt = list.findLast(r => r.type === "OUT");
-      const mins = Math.round(ms / 60000);
+      const span = ms => { const m = Math.round(ms / 60000); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`; };
+      const done = sessions.filter(x => x.in && x.out);
+      const total = done.length ? span(done.reduce((sum, x) => sum + stamp(x.out) - stamp(x.in), 0)) : "-";
+      const status = open && date === today ? "Working" : done.length ? "Present" : "Absent";
       const map = r => r ? `https://maps.google.com/?q=${r.lat},${r.lng}` : "";
-      rows.push({ date, id: p.id, name: p.name, in: clock(first), out: clock(last),
-        time: last ? `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, "0")}m` : "-", status,
-        inPlace: inAt?.place || "-", outPlace: outAt?.place || "-", inMap: map(inAt), outMap: map(outAt) });
+      (sessions.length ? sessions : [{}]).forEach((x, i) => {
+        const before = sessions[i - 1]?.out;
+        rows.push({ date, id: p.id, name: p.name, in: clock(x.in && stamp(x.in)), out: clock(x.out && stamp(x.out)),
+          break: before && x.in ? span(stamp(x.in) - stamp(before)) : "-",
+          time: x.in && x.out ? span(stamp(x.out) - stamp(x.in)) : "-", total, status,
+          inPlace: x.in?.place || "-", outPlace: x.out?.place || "-", inMap: map(x.in), outMap: map(x.out) });
+      });
     }
   }
   return rows;
@@ -262,8 +271,8 @@ function render() {
   $("who").value = chosen;
 
   const link = url => url ? el("a", "Open", { href: url, target: "_blank", rel: "noopener" }) : "-";
-  table("records", ["Date", "Number", "Name", "Check in", "Check in location", "Map", "Check out", "Check out location", "Map", "Working time", "Status"],
-    report().map(r => [r.date, r.id, r.name, r.in, r.inPlace, link(r.inMap), r.out, r.outPlace, link(r.outMap), r.time, r.status]));
+  table("records", ["Date", "Number", "Name", "Check in", "Check in location", "Map", "Check out", "Check out location", "Map", "Break before", "Session time", "Day total", "Status"],
+    report().map(r => [r.date, r.id, r.name, r.in, r.inPlace, link(r.inMap), r.out, r.outPlace, link(r.outMap), r.break, r.time, r.total, r.status]));
   table("staff", ["Number", "Name", "", ""], db.staff.map(p => [p.id, p.name, el("button", "Edit", { onclick: () => edit(p) }), el("button", "Remove", { onclick: e => remove(p, e.target) })]));
 }
 let editing = null; // number of the employee being edited
@@ -283,7 +292,7 @@ $("cancel").onclick = () => { fillForm(); say("Editing cancelled."); };
 async function placeName(lat, lng) {
   try {
     const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=en&lat=${lat}&lon=${lng}`,
-      { signal: AbortSignal.timeout(8000) });
+      { signal: AbortSignal.timeout(3000) });
     const data = await res.json();
     return (data.display_name || "Name unavailable").slice(0, 300);
   } catch (e) { return "Name unavailable"; }
@@ -342,14 +351,27 @@ $("change").onclick = async () => {
 $("csv").onclick = () => {
   const q = v => `"${String(v).replace(/"/g, '""')}"`;
   const safe = v => /^[=+\-@]/.test(v) ? "'" + v : v;
-  const lines = [["Date", "Number", "Name", "Check in", "Check in location", "Check out", "Check out location", "Working time", "Status"],
-    ...report().map(r => [r.date, r.id, safe(r.name), r.in, safe(r.inPlace), r.out, safe(r.outPlace), r.time, r.status])];
+  const lines = [["Date", "Number", "Name", "Check in", "Check in location", "Check out", "Check out location", "Break before", "Session time", "Day total", "Status"],
+    ...report().map(r => [r.date, r.id, safe(r.name), r.in, safe(r.inPlace), r.out, safe(r.outPlace), r.break, r.time, r.total, r.status])];
   const link = el("a", "", { download: "eden-attendance.csv",
     href: URL.createObjectURL(new Blob(["\ufeff" + lines.map(l => l.map(q).join(",")).join("\n")], { type: "text/csv" })) });
   link.click();
 };
 
 const locate = () => new Promise((ok, fail) => navigator.geolocation.getCurrentPosition(ok, fail, { enableHighAccuracy: true, timeout: 30000 }));
+// Fetch location and place name early, and reuse them for 30 seconds
+let cached;
+function here() {
+  if (!cached || Date.now() - cached.time > 30000) {
+    const ready = locate().then(async ({ coords }) => {
+      if (coords.accuracy > 200) { cached = null; return { coords }; }
+      return { coords, place: await placeName(coords.latitude, coords.longitude) };
+    });
+    ready.catch(() => cached = null);
+    cached = { time: Date.now(), ready };
+  }
+  return cached.ready;
+}
 // With no type given, check out if the last entry today was a check-in
 async function mark(type) {
   const id = $("emp").value.trim();
@@ -367,28 +389,41 @@ async function mark(type) {
       const last = (await F.getDoc(F.doc(fs, "state", id))).data();
       type = last?.type === "IN" && day(last.at.toMillis()) === day(Date.now()) ? "OUT" : "IN";
     }
-    const { coords } = await locate();
-    if (coords.accuracy > 200) return say(`Location is only accurate to ${Math.round(coords.accuracy)} m. Turn on precise location and try again.`);
-    say("Finding the location name…");
-    const place = await placeName(coords.latitude, coords.longitude);
+    const { coords, place } = await here();
+    if (!place) return say(`Location is only accurate to ${Math.round(coords.accuracy)} m. Turn on precise location and try again.`);
     const record = F.doc(F.collection(fs, "records")), at = F.serverTimestamp(), batch = F.writeBatch(fs);
     batch.set(record, { id, name: person.name, place, type, at,
       lat: coords.latitude, lng: coords.longitude, acc: Math.round(coords.accuracy) });
     batch.set(F.doc(fs, "state", id), { type, at, record: record.id });
     await batch.commit();
     say(`${person.name}: checked ${type.toLowerCase()} at ${clock(Date.now())}`);
-    $("emp").value = "";
+    $("emp").value = $("hello").textContent = "";
   } catch (e) {
     say(e.code === 1 ? "Location is blocked. Allow it in your browser and try again." : e.code === 3 || e.code === 2 ? "Couldn't get your location. Turn on location and try again."
       : e.code === "permission-denied" ? "Not saved: the database blocked it. Admin: publish the latest Firestore rules."
       : `Not saved (${e.code || e.message}).`);
   } finally { busy = false; }
 }
-document.querySelectorAll("[data-type]").forEach(b => b.onclick = () => mark(b.dataset.type));
+document.querySelectorAll("[data-type]").forEach(b => b.onclick = () => { clearTimeout(timer); mark(b.dataset.type); });
 let timer;
+// Show the employee's name, then check in or out by itself
 $("emp").oninput = () => {
   clearTimeout(timer);
-  if (/^\d{4,}$/.test($("emp").value.trim())) timer = setTimeout(() => { if (!$("staffView").hidden) mark(); }, 1200);
+  $("hello").textContent = "";
+  const id = $("emp").value.trim();
+  if (id) here().catch(() => {});
+  if (!/^\d{4,}$/.test(id)) return;
+  timer = setTimeout(async () => {
+    try {
+      await auth.authStateReady();
+      if (!auth.currentUser) await A.signInAnonymously(auth);
+      const found = await F.getDoc(F.doc(fs, "staff", id));
+      if ($("emp").value.trim() !== id) return;
+      if (!found.exists()) return $("hello").textContent = "Employee number not found";
+      $("hello").textContent = found.data().name;
+      if (!$("staffView").hidden) mark();
+    } catch (e) { say(`Couldn't load the name (${e.code || e.message}).`); }
+  }, 300);
 };
 
 function tick() {
