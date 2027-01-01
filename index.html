@@ -379,7 +379,9 @@ async function mark(type) {
     say(`${person.name}: checked ${type.toLowerCase()} at ${clock(Date.now())}`);
     $("emp").value = "";
   } catch (e) {
-    say(e.code === 1 ? "Location is blocked. Allow it in your browser and try again." : "Not saved. Check location and internet, then try again.");
+    say(e.code === 1 ? "Location is blocked. Allow it in your browser and try again." : e.code === 3 || e.code === 2 ? "Couldn't get your location. Turn on location and try again."
+      : e.code === "permission-denied" ? "Not saved: the database blocked it. Admin: publish the latest Firestore rules."
+      : `Not saved (${e.code || e.message}).`);
   } finally { busy = false; }
 }
 document.querySelectorAll("[data-type]").forEach(b => b.onclick = () => mark(b.dataset.type));
