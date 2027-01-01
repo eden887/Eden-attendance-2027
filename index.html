@@ -79,6 +79,7 @@ a{color:inherit}
 </div>
 
 <div id="adminView" hidden>
+  <p>● Live: new check-ins appear automatically</p>
   <section><h2><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>Today</h2><div id="stats"></div>
     <p id="absent"></p></section>
   <section><h2>Last 7 days</h2><div id="chart"></div></section>
@@ -91,14 +92,12 @@ a{color:inherit}
     <div id="report" hidden>
     <button id="csv">Download CSV</button>
     <div class="wrap"><table id="records"></table></div>
+    <small>Place names © OpenStreetMap contributors</small>
     </div>
   </section>
   <section>
     <h2><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-8 9c0-4 4-6 8-6s8 2 8 6"/></svg>Employees</h2>
     <input id="name" placeholder="New employee name">
-    <input id="site" placeholder="Paste a place name or address">
-    <button id="find">Find location</button>
-    <p id="found"></p>
     <button id="add">Create employee</button>
     <button id="cancel" hidden>Cancel editing</button>
     <div class="wrap"><table id="staff"></table></div>
@@ -131,10 +130,21 @@ async function save(work) {
   try { await work(); return true; }
   catch (e) { say("Not saved. Check your internet and admin access."); return false; }
 }
-async function load() {
-  const [staff, records] = await Promise.all(["staff", "records"].map(c => F.getDocs(F.collection(fs, c))));
-  db.staff = staff.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => a.id - b.id);
-  db.records = records.docs.map(d => ({ ...d.data(), ts: d.data().at.toMillis() })).sort((a, b) => b.ts - a.ts);
+// Live listeners: the dashboard redraws whenever the database changes
+let stops = [];
+function stopLive() { stops.forEach(stop => stop()); stops = []; }
+function load() {
+  stopLive();
+  return Promise.all(["staff", "records"].map(name => new Promise((ok, fail) => {
+    stops.push(F.onSnapshot(F.collection(fs, name), snap => {
+      const items = snap.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }));
+      db[name] = name === "staff" ? items.sort((a, b) => a.id - b.id)
+        // records carry the employee number in their own id field
+        : snap.docs.map(d => d.data({ serverTimestamps: "estimate" })).map(r => ({ ...r, ts: r.at.toMillis() })).sort((a, b) => b.ts - a.ts);
+      ok();
+      if (!$("adminView").hidden || !$("passwordView").hidden) render();
+    }, e => { say("Live updates stopped. Log in again."); fail(e); }));
+  })));
 }
 const day = t => new Date(t).toLocaleDateString("en-CA");
 const stamp = r => r.ts || Date.parse(r.when) || 0;
@@ -152,7 +162,7 @@ $("nav").onclick = () => {
   if (!$("passwordView").hidden) return view("admin");
   const toLogin = !$("staffView").hidden;
   $("pw").value = "";
-  if (!toLogin) { A.signOut(auth); db.staff = []; db.records = []; }
+  if (!toLogin) { stopLive(); A.signOut(auth); db.staff = []; db.records = []; }
   view(toLogin ? "login" : "staff");
 };
 $("login").onclick = async () => {
@@ -164,7 +174,10 @@ $("login").onclick = async () => {
       return say("This account is not an admin.");
     }
     await load();
-  } catch (e) { return say("Login failed. Check the PIN and internet."); }
+  } catch (e) {
+    return say(e.code === "permission-denied" ? "PIN accepted, but the database blocked access. Publish the Firestore rules."
+      : `Login failed (${e.code || e.message}).`);
+  }
   $("pw").value = "";
   view("admin"); fillForm(); $("report").hidden = true; render();
 };
@@ -207,15 +220,12 @@ function report() {
         else if (open) { last = stamp(r); ms += last - open; open = null; }
       }
       const status = last ? "Present" : open && date === today ? "Working" : "Absent";
-      const at = list.find(r => r.type === "IN") || list[0];
-      const site = at?.place ? at : { place: p.site?.name, away: at?.away };
+      const inAt = list.find(r => r.type === "IN"), outAt = list.findLast(r => r.type === "OUT");
       const mins = Math.round(ms / 60000);
-      const lat = at?.lat ?? p.site?.lat, lng = at?.lng ?? p.site?.lng;
+      const map = r => r ? `https://maps.google.com/?q=${r.lat},${r.lng}` : "";
       rows.push({ date, id: p.id, name: p.name, in: clock(first), out: clock(last),
         time: last ? `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, "0")}m` : "-", status,
-        place: site.place ? site.place.split(",")[0] : "Name not set",
-        details: [site.place, site.away === undefined ? "" : `${site.away} m from site`].filter(Boolean).join(", ") || "-",
-        url: lat === undefined ? "" : `https://maps.google.com/?q=${lat},${lng}` });
+        inPlace: inAt?.place || "-", outPlace: outAt?.place || "-", inMap: map(inAt), outMap: map(outAt) });
     }
   }
   return rows;
@@ -251,63 +261,15 @@ function render() {
   $("who").replaceChildren(new Option("All employees", ""), ...[...ids].map(([id, n]) => new Option(`${id} ${n}`, id)));
   $("who").value = chosen;
 
-  table("records", ["Date", "Number", "Name", "Check in", "Check out", "Working time", "Status", "Location", "Details", "Map"],
-    report().map(r => [r.date, r.id, r.name, r.in, r.out, r.time, r.status, r.place, r.details,
-      r.url ? el("a", "Open", { href: r.url, target: "_blank", rel: "noopener" }) : "-"]));
-  table("staff", ["Number", "Name", "Work location", "", ""], db.staff.map(p => [p.id, p.name, p.site ? p.site.name || `${p.site.lat}, ${p.site.lng}` : "Not set",
-    el("button", "Edit", { onclick: () => edit(p) }), el("button", "Remove", { onclick: e => remove(p, e.target) })]));
+  const link = url => url ? el("a", "Open", { href: url, target: "_blank", rel: "noopener" }) : "-";
+  table("records", ["Date", "Number", "Name", "Check in", "Check in location", "Map", "Check out", "Check out location", "Map", "Working time", "Status"],
+    report().map(r => [r.date, r.id, r.name, r.in, r.inPlace, link(r.inMap), r.out, r.outPlace, link(r.outMap), r.time, r.status]));
+  table("staff", ["Number", "Name", "", ""], db.staff.map(p => [p.id, p.name, el("button", "Edit", { onclick: () => edit(p) }), el("button", "Remove", { onclick: e => remove(p, e.target) })]));
 }
-const RADIUS = 100; // metres
-// Reads "25.2048, 55.2708"; returns null if it is not a valid pair
-function readSite() {
-  const m = $("site").value.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
-  return m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180 ? { lat: +m[1], lng: +m[2] } : null;
-}
-function metres(a, b) {
-  const rad = d => d * Math.PI / 180;
-  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2
-    + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
-  return 12742000 * Math.asin(Math.sqrt(h));
-}
-// Looks up the address with OpenStreetMap. Long number codes are dropped, then the search gets broader.
-$("find").onclick = async () => {
-  const typed = $("site").value.trim();
-  const parts = $("site").value.replace(/\b\d{5}\s*\d{5}\b/g, "").split(",").map(t => t.trim()).filter(Boolean);
-  if (!parts.length) return say("Paste a place name or address first.");
-  const tries = [...new Set([parts.join(", "), [parts[0], parts.at(-1)].join(", "), parts[0]])];
-  $("find").disabled = true;
-  $("found").replaceChildren();
-  say("Searching…");
-  try {
-    for (const [i, q] of tries.entries()) {
-      if (i) await new Promise(r => setTimeout(r, 1100)); // the free service allows one search a second
-      const res = await fetch("https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + encodeURIComponent(q));
-      if (!res.ok) throw new Error();
-      const [hit] = await res.json();
-      if (!hit) continue;
-      const lat = (+hit.lat).toFixed(6), lng = (+hit.lon).toFixed(6);
-      $("site").value = `${lat}, ${lng}`;
-      siteName = typed;
-      $("found").replaceChildren(`Found: ${hit.display_name}. `,
-        el("a", "Check on map", { href: `https://maps.google.com/?q=${lat},${lng}`, target: "_blank", rel: "noopener" }));
-      return say("Check the map, then create the employee or save the changes.");
-    }
-    say("Not found. Try a shorter name, or paste coordinates.");
-  } catch (e) {
-    say("Search is unavailable. Check your internet, or paste coordinates.");
-  } finally {
-    $("find").disabled = false;
-  }
-};
-let siteName = "";
-$("site").oninput = () => siteName = "";
 let editing = null; // number of the employee being edited
 function fillForm(p) {
   editing = p?.id || null;
   $("name").value = p?.name || "";
-  $("site").value = p?.site ? `${p.site.lat}, ${p.site.lng}` : "";
-  siteName = p?.site?.name || "";
-  $("found").replaceChildren();
   $("add").textContent = p ? "Save changes" : "Create employee";
   $("cancel").hidden = !p;
 }
@@ -317,6 +279,15 @@ function edit(p) {
   $("name").scrollIntoView({ block: "center" });
 }
 $("cancel").onclick = () => { fillForm(); say("Editing cancelled."); };
+// Turns GPS coordinates into a place name (OpenStreetMap)
+async function placeName(lat, lng) {
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=en&lat=${lat}&lon=${lng}`,
+      { signal: AbortSignal.timeout(8000) });
+    const data = await res.json();
+    return (data.display_name || "Name unavailable").slice(0, 300);
+  } catch (e) { return "Name unavailable"; }
+}
 async function remove(p, button) {
   if (button.textContent === "Remove") return button.textContent = "Tap again to remove";
   if (!await save(() => F.deleteDoc(F.doc(fs, "staff", p.id)))) return;
@@ -327,7 +298,6 @@ async function remove(p, button) {
 }
 ["from", "to", "who"].forEach(id => $(id).onchange = () => $("report").hidden = true);
 $("gen").onclick = async () => {
-  if (!await save(load)) return;
   render();
   $("report").hidden = false;
   say(report().length ? `${report().length} rows.` : "Nothing for this selection.");
@@ -336,18 +306,15 @@ $("gen").onclick = async () => {
 $("add").onclick = async () => {
   const name = $("name").value.trim();
   if (!name) return say("Enter the employee name.");
-  const site = readSite();
-  if ($("site").value.trim() && !site) return say("Tap Find location first.");
-  if (site) site.name = siteName;
   $("add").disabled = true;
   if (editing) {
     const id = editing;
-    if (await save(() => F.updateDoc(F.doc(fs, "staff", id), { name, site }))) {
-      Object.assign(db.staff.find(p => p.id === id), { name, site });
+    if (await save(() => F.updateDoc(F.doc(fs, "staff", id), { name }))) {
+      Object.assign(db.staff.find(p => p.id === id), { name });
       fillForm(); render(); say(`Saved changes for ${name}.`);
     }
   } else {
-    const person = { name, site, created: day(Date.now()) };
+    const person = { name, created: day(Date.now()) };
     let id;
     if (await save(() => F.runTransaction(fs, async t => {
       const counter = F.doc(fs, "meta", "counter");
@@ -356,7 +323,6 @@ $("add").onclick = async () => {
       t.set(F.doc(fs, "staff", id), person);
       t.set(counter, { next: n + 1 });
     }))) {
-      db.staff.push({ id, ...person });
       fillForm(); render(); say(`Created employee number ${id}`);
     }
   }
@@ -376,8 +342,8 @@ $("change").onclick = async () => {
 $("csv").onclick = () => {
   const q = v => `"${String(v).replace(/"/g, '""')}"`;
   const safe = v => /^[=+\-@]/.test(v) ? "'" + v : v;
-  const lines = [["Date", "Number", "Name", "Check in", "Check out", "Working time", "Status", "Location", "Details"],
-    ...report().map(r => [r.date, r.id, safe(r.name), r.in, r.out, r.time, r.status, safe(r.place), safe(r.details)])];
+  const lines = [["Date", "Number", "Name", "Check in", "Check in location", "Check out", "Check out location", "Working time", "Status"],
+    ...report().map(r => [r.date, r.id, safe(r.name), r.in, safe(r.inPlace), r.out, safe(r.outPlace), r.time, r.status])];
   const link = el("a", "", { download: "eden-attendance.csv",
     href: URL.createObjectURL(new Blob(["\ufeff" + lines.map(l => l.map(q).join(",")).join("\n")], { type: "text/csv" })) });
   link.click();
@@ -397,17 +363,16 @@ async function mark(type) {
     const found = await F.getDoc(F.doc(fs, "staff", id));
     if (!found.exists()) return say("Employee number not found. Ask your admin.");
     const person = found.data();
-    if (!person.site) return say("No work location assigned. Ask your admin.");
     if (!type) {
       const last = (await F.getDoc(F.doc(fs, "state", id))).data();
       type = last?.type === "IN" && day(last.at.toMillis()) === day(Date.now()) ? "OUT" : "IN";
     }
     const { coords } = await locate();
-    const away = Math.round(metres(person.site, { lat: coords.latitude, lng: coords.longitude }));
-    if (coords.accuracy > RADIUS) return say(`Location is only accurate to ${Math.round(coords.accuracy)} m. Turn on precise location and try again.`);
-    if (away > RADIUS) return say(`You are ${away} m from your work location. Move within ${RADIUS} m and try again.`);
+    if (coords.accuracy > 200) return say(`Location is only accurate to ${Math.round(coords.accuracy)} m. Turn on precise location and try again.`);
+    say("Finding the location name…");
+    const place = await placeName(coords.latitude, coords.longitude);
     const record = F.doc(F.collection(fs, "records")), at = F.serverTimestamp(), batch = F.writeBatch(fs);
-    batch.set(record, { id, name: person.name, place: person.site.name, type, away, at,
+    batch.set(record, { id, name: person.name, place, type, at,
       lat: coords.latitude, lng: coords.longitude, acc: Math.round(coords.accuracy) });
     batch.set(F.doc(fs, "state", id), { type, at, record: record.id });
     await batch.commit();
